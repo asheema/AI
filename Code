@@ -1,0 +1,123 @@
+
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+from typing import List, Dict, Any
+import google.generativeai as genai
+import json
+import os
+
+# Configure Gemini API key
+os.environ["GOOGLE_API_KEY"] = "AIzaSyAdeuZkIxDwyJsK8LP6RqGsdqKVrBnhx6w"
+genai.configure(api_key=os.environ["GOOGLE_API_KEY"])
+
+# Initialize FastAPI app
+app = FastAPI()
+
+# Define the User and Report input models
+class UserResponse(BaseModel):
+    _id: str
+    firstName: str
+    lastName: str
+    phone: int
+    userName: str
+    email: str
+    password: str
+    gender: str
+    avatar: str
+    nationality: str
+    currentMood: str
+    personalityWords: List[str]
+    workStyle: str
+    hobbies: List[str]
+    socialLevel: str
+    stressLevel: str
+    copingMechanisms: List[str]
+    shortTermGoals: List[str]
+    areasToImprove: List[str]
+    careerInterests: List[str]
+    supportSystem: List[str]
+    seeksValidation: str
+    trustLevel: int
+    decisionStyle: str
+    createdAt: str
+    updatedAt: str
+    __v: int
+
+class Report(BaseModel):
+    summary: str
+
+class AssessmentRequest(BaseModel):
+    category: str
+    user: UserResponse
+    report: Report
+
+class Option(BaseModel):
+    body: str
+
+class Question(BaseModel):
+    question: str
+    type: str
+    expectedAnswer: str
+    options: List[Option]
+
+class AssessmentResponse(BaseModel):
+    title: str
+    category: str
+    questions: List[Question]
+
+MAX_RETRIES = 3
+
+def generate_valid_questions(prompt: str) -> List[dict]:
+    model = genai.GenerativeModel("gemini-pro")
+    for attempt in range(MAX_RETRIES):
+        response = model.generate_content(prompt)
+        try:
+            questions = json.loads(response.text)
+            if isinstance(questions, list) and len(questions) == 10:
+                return questions
+        except Exception:
+            continue
+    raise ValueError("Gemini failed to return exactly 10 valid questions after retries.")
+
+def generate_assessment(user_data: UserResponse, summary: str, category: str) -> AssessmentResponse:
+    prompt = f"""
+    You are an expert psychologist. Based on the following user profile and summary, generate exactly 10 multiple-choice questions in JSON format.
+
+    User Profile:
+    Name: {user_data.firstName} {user_data.lastName}
+    Mood: {user_data.currentMood}, Stress: {user_data.stressLevel}, Work Style: {user_data.workStyle}, Personality: {', '.join(user_data.personalityWords)}
+    Summary: {summary}
+
+    JSON format (no explanation):
+    [
+      {{
+        "question": "How do you handle stress?",
+        "type": "multiple-choice",
+        "expectedAnswer": "Coping Mechanisms",
+        "options": [{{"body": "Exercise"}}, {{"body": "Meditation"}}, {{"body": "Talking to friends"}}]
+      }},
+      ... (9 more)
+    ]
+    """
+    questions_data = generate_valid_questions(prompt)
+    questions = [
+        Question(
+            question=q["question"],
+            type=q["type"],
+            expectedAnswer=q["expectedAnswer"],
+            options=[Option(body=o["body"]) for o in q["options"]]
+        ) for q in questions_data
+    ]
+    return AssessmentResponse(
+        title=f"Assessment for {user_data.firstName} {user_data.lastName}",
+        category=category,
+        questions=questions
+    )
+
+@app.post("/generate_assessment/", response_model=AssessmentResponse)
+async def generate_assessment_api(assessment_request: AssessmentRequest):
+    try:
+        assessment = generate_assessment(assessment_request.user, assessment_request.report.summary, assessment_request.category)
+        return assessment
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e)) explain the code in above style
